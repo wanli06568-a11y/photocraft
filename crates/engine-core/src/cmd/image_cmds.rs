@@ -310,9 +310,10 @@ fn image_size(s: &mut Session, p: &Value) -> Result<Value> {
     let (ow, oh) = (d.doc.size.width, d.doc.size.height);
     let resample = parse_resample(p.get("resample").and_then(Value::as_str).unwrap_or("bicubic"));
     // An Indexed Color document holds only its colour table's colours, and a save quantises to
-    // them: interpolation showed blends that the saved file didn't have (#6019).
+    // them: interpolation showed blends that the saved file didn't have (#6019). A Bitmap
+    // document likewise holds only black and white (#14791).
     let resample = match resample {
-        Method::Filter(_) | Method::Automatic if d.doc.mode == ColorMode::Indexed => Method::Filter(Resample::Nearest),
+        Method::Filter(_) | Method::Automatic if matches!(d.doc.mode, ColorMode::Indexed | ColorMode::Bitmap) => Method::Filter(Resample::Nearest),
         m => m,
     };
     let mut pw = p.get("width").and_then(Value::as_f64);
@@ -708,8 +709,12 @@ pub(crate) fn crop_doc(doc: &mut Document, cmd: &str, r: Rect, delete_pixels: bo
     }
     if extends {
         drop_fill_caches(&mut doc.layers);
+        // An extending crop needs a fresh render to expose shape geometry beyond the old canvas.
+        crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes);
+    } else {
+        // Keep imported coverage, but clip the cache to the new canvas like a fresh shape render.
+        crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::CropShapes);
     }
-    crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes);
     Ok(())
 }
 
@@ -1892,6 +1897,10 @@ mod crop_indexed_palette_tests;
 #[cfg(test)]
 #[path = "crop_bitmap_turn_tests.rs"]
 mod crop_bitmap_turn_tests;
+
+#[cfg(test)]
+#[path = "crop_imported_shape_cache_tests.rs"]
+mod crop_imported_shape_cache_tests;
 
 #[cfg(test)]
 #[path = "image_size_layer_edge_tests.rs"]
